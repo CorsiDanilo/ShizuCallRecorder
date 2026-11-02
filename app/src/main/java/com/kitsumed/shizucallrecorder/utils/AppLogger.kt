@@ -128,14 +128,14 @@ object AppLogger {
     /**
      * Extracts the calling class name from the current thread stack trace.
      */
-     fun getCallerTag(): String {
+    fun getCallerTag(): String {
         val loggerClassName = AppLogger::class.java.name
         val stackTrace = Throwable().stackTrace
         for (element in stackTrace) {
             val className = element.className
             if (className == loggerClassName) continue // Skip AppLogger itself
-            // The first class in the stack from our app
-            if (className.startsWith(BuildConfig.APPLICATION_ID)) {
+            // The first class in the app package
+            if (className.startsWith("com.kitsumed.shizucallrecorder")) {
                 return formatTag(formatClassName(className))
             }
         }

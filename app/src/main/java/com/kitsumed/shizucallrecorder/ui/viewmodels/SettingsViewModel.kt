@@ -77,7 +77,9 @@ interface SettingsActions {
     fun setFileNameTemplate(template: String)
     fun setCallDetectionMode(mode: CallDetectionMode)
     fun setRecordThirdPartyCalls(enabled: Boolean)
+    fun setAutoDeleteDays(days: Int)
     fun setPostRecordingFileNotification(enabled: Boolean)
+    fun setKeepScreenOnDuringCalls(enabled: Boolean)
     fun setOverlayEnabled(enabled: Boolean)
     fun setPlaybackCaptureAllowed(enabled: Boolean)
     fun setAudioChannelSplitEnabled(enabled: Boolean)
@@ -179,6 +181,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         refresh()
     }
 
+    /** Enables or disables keeping the screen on during active call recording. */
+    override fun setKeepScreenOnDuringCalls(enabled: Boolean) {
+        preferences.setKeepScreenOnDuringCallsEnabled(enabled)
+        refresh()
+    }
+
     /** When enabled, anonymous calls (no caller ID) are not recorded automatically.
      *
      * @param enabled `true` to skip recording calls with no caller ID.
@@ -271,7 +279,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         refresh()
     }
 
-    // -------- File Naming --------
+    // -------- File Naming & Management --------
 
     /** Saves the file name template.
      *
@@ -279,6 +287,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
      */
     override fun setFileNameTemplate(template: String) {
         preferences.setFileNameTemplate(template)
+        refresh()
+    }
+
+    /** Saves the auto-delete days. */
+    override fun setAutoDeleteDays(days: Int) {
+        preferences.setAutoDeleteDays(days)
         refresh()
     }
 

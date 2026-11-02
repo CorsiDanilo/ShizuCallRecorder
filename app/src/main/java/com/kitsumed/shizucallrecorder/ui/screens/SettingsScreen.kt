@@ -103,6 +103,7 @@ import com.mikepenz.aboutlibraries.ui.compose.variant.LibraryBadges
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    onOpenRecordings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -145,6 +146,7 @@ fun SettingsScreen(
         },
         onDismissContacts = { contactPickerViewModel.dismissContactPicker() },
         onExportLogs = { exportLogLauncher.launch("shizucallrecorder_bug_report.log") },
+        onOpenRecordings = onOpenRecordings,
         modifier = modifier
     )
 }
@@ -176,6 +178,7 @@ fun SettingsContent(
     onConfirmContacts: (Set<String>) -> Unit,
     onDismissContacts: () -> Unit,
     onExportLogs: () -> Unit,
+    onOpenRecordings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -199,6 +202,7 @@ fun SettingsContent(
                     fontWeight = FontWeight.Bold
                 )
             }
+            item { RecordingsEntryCard(onOpenRecordings = onOpenRecordings) }
             item { AboutSection(versionString = actions.getAppVersion()) }
             item {
                 RecordingSection(
@@ -555,6 +559,7 @@ private fun RecordingSection(
     val fileNameFormat = remember(updateTrigger) { preferences.getFileNameTemplate() }
     val postRecordingFileNotifications = remember(updateTrigger) { preferences.isPostRecordingFileActionsNotificationEnabled() }
     val isVibrationEnabled = remember(updateTrigger) { preferences.isVibrationEnabled() }
+    val keepScreenOnDuringCalls = remember(updateTrigger) { preferences.isKeepScreenOnDuringCallsEnabled() }
     val autoRecordIncoming = remember(updateTrigger) { preferences.isAutoRecordIncomingEnabled() }
     val autoRecordOutgoing = remember(updateTrigger) { preferences.isAutoRecordOutgoingEnabled() }
     val ignoreAnonymousIncoming = remember(updateTrigger) { preferences.isIgnoreAnonymousIncomingEnabled() }
@@ -564,8 +569,20 @@ private fun RecordingSection(
     val ignoreCrossCountryOutgoing = remember(updateTrigger) { preferences.isIgnoreCrossCountryOutgoingEnabled() }
     val ignoredContactsIncomingCount = remember(updateTrigger) { preferences.getIgnoredContactsIncoming().size }
     val ignoredContactsOutgoingCount = remember(updateTrigger) { preferences.getIgnoredContactsOutgoing().size }
+    val autoDeleteDays = remember(updateTrigger) { preferences.getAutoDeleteDays() }
 
     var showFileNameFormatDialog by remember { mutableStateOf(false) }
+    var showCustomAutoDeleteDialog by remember { mutableStateOf(false) }
+
+    val autoDeleteOptions = buildList {
+        add(OptionItem("0", stringResource(R.string.settings_auto_delete_never)))
+        add(OptionItem("7", stringResource(R.string.settings_auto_delete_days, 7)))
+        add(OptionItem("30", stringResource(R.string.settings_auto_delete_days, 30)))
+        if (autoDeleteDays != 0 && autoDeleteDays != 7 && autoDeleteDays != 30) {
+            add(OptionItem(autoDeleteDays.toString(), stringResource(R.string.settings_auto_delete_days, autoDeleteDays)))
+        }
+        add(OptionItem("custom", stringResource(R.string.settings_auto_delete_custom)))
+    }
 
     SettingsSection(title = stringResource(R.string.settings_section_recording)) {
         val detectionOptions = CallDetectionMode.entries.map { mode ->
@@ -660,6 +677,21 @@ private fun RecordingSection(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
         )
 
+        val selectedAutoDelete = autoDeleteOptions.find { it.key == autoDeleteDays.toString() } ?: autoDeleteOptions.first()
+        M3DropdownField(
+            label = stringResource(R.string.settings_auto_delete_recordings),
+            selected = selectedAutoDelete,
+            options = autoDeleteOptions,
+            onOptionSelected = { item ->
+                if (item.key == "custom") {
+                    showCustomAutoDeleteDialog = true
+                } else {
+                    actions.setAutoDeleteDays(item.key.toInt())
+                }
+            },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+        )
+
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
 
         ToggleListItem(
@@ -673,6 +705,13 @@ private fun RecordingSection(
             label           = stringResource(R.string.settings_vibration_enabled),
             checked         = isVibrationEnabled,
             onCheckedChange = { actions.setVibrationEnabled(it) }
+        )
+
+        ToggleListItem(
+            label           = stringResource(R.string.pref_keep_screen_on_title),
+            description     = stringResource(R.string.pref_keep_screen_on_desc),
+            checked         = keepScreenOnDuringCalls,
+            onCheckedChange = { actions.setKeepScreenOnDuringCalls(it) }
         )
 
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
@@ -769,6 +808,42 @@ private fun RecordingSection(
                 showFileNameFormatDialog = false
             },
             onDismiss = { showFileNameFormatDialog = false }
+        )
+    }
+
+    if (showCustomAutoDeleteDialog) {
+        var customDaysInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCustomAutoDeleteDialog = false },
+            title = { Text(stringResource(R.string.settings_auto_delete_custom_dialog_title)) },
+            text = {
+                OutlinedTextField(
+                    value = customDaysInput,
+                    onValueChange = { newValue ->
+                        if (newValue.isEmpty() || newValue.all { it.isDigit() }) {
+                            customDaysInput = newValue
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val days = customDaysInput.toIntOrNull() ?: 0
+                    if (days > 0) {
+                        actions.setAutoDeleteDays(days)
+                    }
+                    showCustomAutoDeleteDialog = false
+                }) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomAutoDeleteDialog = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
         )
     }
 }
@@ -1237,6 +1312,49 @@ private fun DebugActionGrid(actions: SettingsActions) {
 }
 
 /**
+ * A prominently placed card at the top of the Settings screen giving quick access
+ * to the Recordings management screen.
+ */
+@Composable
+private fun RecordingsEntryCard(onOpenRecordings: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenRecordings),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = stringResource(R.string.recordings_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = stringResource(R.string.recordings_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+    }
+}
+
+/**
  * Safe Compose Preview for Settings.
  */
 @Preview(showBackground = true)
@@ -1274,12 +1392,13 @@ private fun SettingsScreenPreview() {
             override fun setFileNameTemplate(template: String) {}
             override fun setCallDetectionMode(mode: CallDetectionMode) {}
             override fun setRecordThirdPartyCalls(enabled: Boolean) {}
+            override fun setAutoDeleteDays(days: Int) {}
             override fun setPostRecordingFileNotification(enabled: Boolean) {}
+            override fun setKeepScreenOnDuringCalls(enabled: Boolean) {}
             override fun setOverlayEnabled(enabled: Boolean) {}
             override fun setPlaybackCaptureAllowed(enabled: Boolean) {}
             override fun setAudioChannelSplitEnabled(enabled: Boolean) {}
         }
-
         // File name template selection dialog
         //FileNameFormatDialog(AppPreferences.DefaultsValue.FILE_NAME_TEMPLATE, {},{})
 
@@ -1293,7 +1412,8 @@ private fun SettingsScreenPreview() {
             onOpenContactsOutgoing = {},
             onConfirmContacts = {},
             onDismissContacts = {},
-            onExportLogs = {}
+            onExportLogs = {},
+            onOpenRecordings = {}
         )
     }
 }

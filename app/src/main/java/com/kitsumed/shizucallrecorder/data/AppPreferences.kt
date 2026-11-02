@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.recording.CapturePlan
 import com.kitsumed.shizucallrecorder.data.recording.RecordingCodec
@@ -50,6 +51,7 @@ class AppPreferences(context: Context) {
         const val POST_RECORDING_FILE_ACTIONS_NOTIFICATION_ENABLED = false
         const val AUTO_RECORD_INCOMING = false
         const val AUTO_RECORD_OUTGOING = false
+        const val KEEP_SCREEN_ON_DURING_CALLS = false
 
         
         // --- Filters & Contacts ---
@@ -73,8 +75,9 @@ class AppPreferences(context: Context) {
         val AUDIO_CODEC = RecordingCodec.OPUS
         val AUDIO_BITRATE = RecordingCodec.OPUS.defaultBitRate
 
-        // --- File Naming ---
+        // --- File Naming & Management ---
         const val FILE_NAME_TEMPLATE = "{date}_{direction}_{phone_number}"
+        const val AUTO_DELETE_DAYS = 0 // 0 means Never
 
         // --- UI & Appearance ---
         val THEME_MODE = ThemeMode.SYSTEM
@@ -121,6 +124,7 @@ class AppPreferences(context: Context) {
         AUDIO_CODEC("audio_codec"),
         AUDIO_BITRATE("audio_bitrate"),
         FILE_NAME_TEMPLATE("file_name_template"),
+        AUTO_DELETE_DAYS("auto_delete_days"),
         THEME_MODE("theme_mode"),
         DYNAMIC_COLOR("dynamic_color"),
         SHOW_TOASTS("show_toasts"),
@@ -131,7 +135,8 @@ class AppPreferences(context: Context) {
         SHIZUKU_KEEP_ALIVE("shizuku_keep_alive"),
         SHIZUKU_AUTH_KEY("shizuku_auth_key"),
         CALL_DETECTION_MODE("call_detection_mode"),
-        RECORD_THIRD_PARTY_CALLS("record_third_party_calls");
+        RECORD_THIRD_PARTY_CALLS("record_third_party_calls"),
+        KEEP_SCREEN_ON_DURING_CALLS("keep_screen_on_during_calls");
     }
 
     // -------- Nested enums
@@ -348,7 +353,7 @@ class AppPreferences(context: Context) {
     // -------- Debug --------
 
     /** Checks if logging features are enabled. */
-    fun isLoggingEnabled() = getBoolean(Key.LOGGING_ENABLED, DefaultsValue.LOGGING_ENABLED)
+    fun isLoggingEnabled() = getBoolean(Key.LOGGING_ENABLED, BuildConfig.DEBUG || DefaultsValue.LOGGING_ENABLED)
 
     /** Sets whether logging features are enabled. */
     fun setLoggingEnabled(enabled: Boolean) = setBoolean(Key.LOGGING_ENABLED, enabled)
@@ -413,6 +418,12 @@ class AppPreferences(context: Context) {
     /** Sets the user configured file name template. */
     fun setFileNameTemplate(template: String) = setString(Key.FILE_NAME_TEMPLATE, template)
 
+    /** Gets the number of days after which recordings should be auto-deleted. 0 means never. */
+    fun getAutoDeleteDays() = getInt(Key.AUTO_DELETE_DAYS, DefaultsValue.AUTO_DELETE_DAYS)
+
+    /** Sets the number of days after which recordings should be auto-deleted. */
+    fun setAutoDeleteDays(days: Int) = setInt(Key.AUTO_DELETE_DAYS, days)
+
     // -------- UI & Appearance --------
 
     /** Gets the current UI theme mode. */
@@ -470,4 +481,10 @@ class AppPreferences(context: Context) {
 
     /** Sets the Shizuku auth key. */
     fun setShizukuAuthKey(key: String) = setString(Key.SHIZUKU_AUTH_KEY, key)
+
+    /** Checks if the screen should be forced to stay on during active call recording. */
+    fun isKeepScreenOnDuringCallsEnabled() = getBoolean(Key.KEEP_SCREEN_ON_DURING_CALLS, DefaultsValue.KEEP_SCREEN_ON_DURING_CALLS)
+
+    /** Sets whether the screen should be forced to stay on during active call recording. */
+    fun setKeepScreenOnDuringCallsEnabled(enabled: Boolean) = setBoolean(Key.KEEP_SCREEN_ON_DURING_CALLS, enabled)
 }

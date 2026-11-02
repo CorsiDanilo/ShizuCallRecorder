@@ -26,6 +26,10 @@ sealed class RecordingServiceState {
     val isRecordingActive: Boolean
         get() = this is Active
 
+    /** True while the service is waiting for Shizuku to become available again. */
+    val isRecovering: Boolean
+        get() = this is Recovering
+
     /** True if the recording service is currently managing an ongoing session and **the recording is currently paused**. */
     val isRecordingPaused: Boolean
         get() = (this as? Active)?.isPaused == true
@@ -43,6 +47,11 @@ sealed class RecordingServiceState {
      * @param metadata The metadata associated with the recording session currently being initialized.
      */
     data class Starting(
+        override val metadata: EnrichedCallData
+    ) : RecordingServiceState()
+
+    /** Represents an interrupted recording while Shizuku recovery is in progress. */
+    data class Recovering(
         override val metadata: EnrichedCallData
     ) : RecordingServiceState()
 

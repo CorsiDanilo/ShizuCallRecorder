@@ -112,9 +112,9 @@
     <string name="audio_source_voice_call_downlink_description">Zeichnet nur die Seite der anderen Person bei einem Telefonat auf (Downlink).</string>
     <string name="settings_debug_mode_description">Entwickleroptionen anzeigen, Log-Redaktion deaktivieren.</string>
     <string name="settings_debug_caller_number">Telefonnummer debuggen</string>
-    <string name="general_reset">zurücksetzten</string>
-    <string name="general_play">Abspielen</string>
     <string name="general_share">Teilen</string>
+    <string name="general_reset">Zurücksetzen</string>
+    <string name="general_play">Abspielen</string>
     <string name="general_delete">Löschen</string>
     <string name="general_deleted">gelöscht</string>
     <string name="sponsor_title">Das Projekt unterstützen</string>

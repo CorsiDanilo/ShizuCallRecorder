@@ -15,8 +15,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -41,10 +41,20 @@ class RecordingNotificationHelper(private val context: Context) {
 
         const val SERVICE_NOTIFICATION_ID = 1
         const val ERROR_NOTIFICATION_ID = 2
-        const val POST_RECORDING_FILE_ACTIONS_NOTIFICATION_ID = 3
+        // Post-call notifications use a unique ID per recording so they don't overwrite each other.
+        // IDs are derived from the current time, offset above the fixed IDs to avoid collisions.
+        private const val POST_RECORDING_BASE_ID = 1000
         private const val REQUEST_CODE_OPEN_RECORDING = 1001
         private const val REQUEST_CODE_SHARE_RECORDING = 1002
         private const val REQUEST_CODE_DELETE_RECORDING = 1003
+
+        /**
+         * Generates a stable, unique notification ID for a post-call notification.
+         * Uses the current timestamp modulo a safe range to avoid Int overflow.
+         */
+        fun generatePostCallNotificationId(): Int {
+            return POST_RECORDING_BASE_ID + (System.currentTimeMillis() % 100_000).toInt()
+        }
     }
 
     /**
@@ -110,6 +120,11 @@ class RecordingNotificationHelper(private val context: Context) {
         val actionIcon: Int?
         val actionText: String?
         val actionIntentAction: String?
+
+        var discardActionIcon: Int? = null
+        var discardActionText: String? = null
+        var discardActionIntentAction: String? = null
+
         // We want to show the cross-country tip if we are unsure about the metadata, as it is better to be safe than sorry.
         val subRes: Int = if (state.metadata == null || state.metadata?.isCrossCountry == true) R.string.recording_notification_cross_country_tip else R.string.recording_notification_current_country_tip
 
@@ -117,6 +132,13 @@ class RecordingNotificationHelper(private val context: Context) {
             is RecordingServiceState.Starting -> {
                 titleRes = R.string.recording_standby_notification_title
                 contentRes = R.string.recording_notification_waiting_shizuku
+                actionIcon = null
+                actionText = null
+                actionIntentAction = null
+            }
+            is RecordingServiceState.Recovering -> {
+                titleRes = R.string.recording_standby_notification_title
+                contentRes = R.string.recording_notification_reconnecting_shizuku
                 actionIcon = null
                 actionText = null
                 actionIntentAction = null
@@ -135,6 +157,9 @@ class RecordingNotificationHelper(private val context: Context) {
                     actionText = context.getString(R.string.general_pause)
                     actionIntentAction = RecordingForegroundService.ACTION_PAUSE_RECORDING
                 }
+                discardActionIcon = R.drawable.ic_stop
+                discardActionText = context.getString(R.string.general_discard)
+                discardActionIntentAction = RecordingForegroundService.ACTION_DISCARD_RECORDING
             }
             is RecordingServiceState.Standby -> {
                 titleRes = R.string.recording_standby_notification_title
@@ -168,7 +193,7 @@ class RecordingNotificationHelper(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setColor(Green40.toArgb())
             .setColorized(state.isRecordingActive && !state.isRecordingPaused)
-            .setSilent(state.isStarting || state.isRecordingActive) // Don't do a screen-incursion if we are already recording.
+            .setSilent(state.isStarting || state.isRecovering || state.isRecordingActive) // Don't do a screen-incursion if we are already recording.
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
         if (actionText != null && actionIntentAction != null && actionIcon != null) {
@@ -180,6 +205,17 @@ class RecordingNotificationHelper(private val context: Context) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(actionIcon, actionText, actionPendingIntent)
+        }
+
+        if (discardActionText != null && discardActionIntentAction != null && discardActionIcon != null) {
+            val discardPendingIntent = PendingIntent.getService(
+                context, 2,
+                Intent(context, RecordingForegroundService::class.java).apply {
+                    action = discardActionIntentAction
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(discardActionIcon, discardActionText, discardPendingIntent)
         }
 
         return builder.build()
@@ -232,6 +268,13 @@ class RecordingNotificationHelper(private val context: Context) {
      */
     fun showPostCallNotification(fileUri: Uri, callMetadata: EnrichedCallData) {
         val manager = context.getSystemService(NotificationManager::class.java)
+        val notificationId = generatePostCallNotificationId()
+
+        // Use per-notification request codes to avoid PendingIntent collisions across simultaneous sessions.
+        val playRequestCode = notificationId + 1
+        val shareRequestCode = notificationId + 2
+        val deleteRequestCode = notificationId + 3
+
         val number = callMetadata.getBestNumber()
         val callerText = when {
             callMetadata.callerName != null && number.isNotEmpty() -> "${callMetadata.callerName} ($number)"
@@ -246,7 +289,7 @@ class RecordingNotificationHelper(private val context: Context) {
             flags = Intent.FLAG_GRANT_READ_URI_PERMISSION // Allows the receiving app to read the SAF file
         }
         val playPendingIntent = PendingIntent.getActivity(
-            context, REQUEST_CODE_OPEN_RECORDING, playIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            context, playRequestCode, playIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         // Share action
@@ -257,15 +300,16 @@ class RecordingNotificationHelper(private val context: Context) {
         }
         val chooserIntent = Intent.createChooser(shareIntent, null)
         val sharePendingIntent = PendingIntent.getActivity(
-            context, REQUEST_CODE_SHARE_RECORDING, chooserIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            context, shareRequestCode, chooserIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         // Delete action (Triggers our DeleteDialogConfirmationActivity)
         val deleteIntent = Intent(context, DeleteDialogConfirmationActivity::class.java).apply {
             putExtra(Intent.EXTRA_STREAM, fileUri)
+            putExtra(DeleteDialogConfirmationActivity.EXTRA_NOTIFICATION_ID, notificationId)
         }
         val deletePendingIntent = PendingIntent.getActivity(
-            context, REQUEST_CODE_DELETE_RECORDING, deleteIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            context, deleteRequestCode, deleteIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_POST_RECORDING_FILE_ACTIONS)
@@ -280,7 +324,34 @@ class RecordingNotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .build()
 
-        manager.notify(POST_RECORDING_FILE_ACTIONS_NOTIFICATION_ID, notification)
+        manager.notify(notificationId, notification)
+    }
+
+    /**
+     * Shows a notification when a recording session ended but no valid file was produced (e.g., Shizuku disconnected mid-call).
+     * The notification has no file actions — it is purely informational and can be dismissed.
+     * @param callMetadata Metadata about the call that failed to produce a recording (may be null if we never received the call details).
+     */
+    fun showFailedRecordingNotification(callMetadata: EnrichedCallData?) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notificationId = generatePostCallNotificationId()
+
+        val callerText = callMetadata?.getBestNumber()?.takeIf { it.isNotEmpty() }
+            ?: context.getString(R.string.post_recording_notification_unknown_caller)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_POST_RECORDING_FILE_ACTIONS)
+            .setSmallIcon(R.drawable.ic_outline_error)
+            .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
+            .setContentTitle(context.getString(R.string.post_recording_failed_notification_title))
+            .setContentText(callerText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(
+                context.getString(R.string.post_recording_failed_notification_body, callerText)
+            ))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+
+        manager.notify(notificationId, notification)
     }
 
     /**
@@ -308,6 +379,48 @@ class RecordingNotificationHelper(private val context: Context) {
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .build()
+        context.getSystemService(NotificationManager::class.java).notify(ERROR_NOTIFICATION_ID, notification)
+        vibrate(VibrationEffect.createWaveform(longArrayOf(0, 100, 800), intArrayOf(0, 46, 184), -1))
+    }
+
+    fun cancelErrorNotification() {
+        context.getSystemService(NotificationManager::class.java).cancel(ERROR_NOTIFICATION_ID)
+    }
+
+    /**
+     * Posts an error notification with an action button to resume recording if Shizuku or recording failed.
+     *
+     * @param message Error description to show in notification body.
+     * @param metadata Metadata of the interrupted call session.
+     */
+    fun showErrorNotificationWithResume(message: String, metadata: EnrichedCallData?) {
+        val resumeIntent = Intent(context, RecordingActionReceiver::class.java).apply {
+            action = RecordingActionReceiver.ACTION_RESUME_AFTER_ERROR
+            if (metadata != null) {
+                putExtra(EnrichedCallData.EXTRA_METADATA, metadata)
+            }
+        }
+        val resumePendingIntent = PendingIntent.getBroadcast(
+            context,
+            2001,
+            resumeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_ERROR)
+            .setSmallIcon(R.drawable.ic_outline_error)
+            .setContentTitle(context.getString(R.string.recording_error_title))
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setAutoCancel(true)
+            .addAction(
+                R.drawable.ic_mic,
+                context.getString(R.string.recording_action_resume),
+                resumePendingIntent
+            )
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .build()
+
         context.getSystemService(NotificationManager::class.java).notify(ERROR_NOTIFICATION_ID, notification)
         vibrate(VibrationEffect.createWaveform(longArrayOf(0, 100, 800), intArrayOf(0, 46, 184), -1))
     }

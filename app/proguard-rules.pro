@@ -38,3 +38,13 @@
   v(...);
   java.lang.String getCallerTag(); # Needed because this is used as a parameter the v() method above
 }
+
+# Keep Room database constructors to avoid crash on initialization
+-keep class * extends androidx.room.RoomDatabase {
+    <init>(...);
+}
+
+# Keep WorkManager worker constructors
+-keep class * extends androidx.work.ListenableWorker {
+    <init>(...);
+}

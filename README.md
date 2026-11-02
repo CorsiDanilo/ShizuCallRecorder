@@ -26,6 +26,10 @@ The first **non-root FOSS call recorder app for Android 11+**! ShizuCallRecorder
     - Ignore specific contacts
     - Ignore all contacts
 - Multiple codecs available: **Opus**, **AAC**, **HE-AAC-v1**, and more!
+- **Recordings management screen** with search, playback, rename, share, delete, swipe actions, and multi-selection.
+- **Pull-to-refresh**: swipe down from the top of the recordings list to reload files with a Material loading indicator.
+- **Automatic Shizuku recovery**: an interrupted call can continue in a new recording segment after the service reconnects.
+- Optional **keep-screen-on during calls** and scheduled cleanup of old recordings.
 - The app runs only on phone event changes, no persistent background process and notifications
 
 ## Requirements
