@@ -120,7 +120,7 @@ class RecordingNotificationHelper(private val context: Context) {
         val actionIcon: Int?
         val actionText: String?
         val actionIntentAction: String?
-        
+
         var discardActionIcon: Int? = null
         var discardActionText: String? = null
         var discardActionIntentAction: String? = null

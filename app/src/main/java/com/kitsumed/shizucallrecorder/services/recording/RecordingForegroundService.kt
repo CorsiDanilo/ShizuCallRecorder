@@ -10,22 +10,22 @@ package com.kitsumed.shizucallrecorder.services.recording
 
 import android.app.Notification
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.telephony.TelephonyManager
 import androidx.core.content.IntentCompat
 import androidx.documentfile.provider.DocumentFile
 import com.kitsumed.shizucallrecorder.IShellService
-import com.kitsumed.shizucallrecorder.services.callDetection.phoneState.PhoneStateSessionManager
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.data.call.EnrichedCallData
+import com.kitsumed.shizucallrecorder.data.recording.RecordingFailure
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
-import android.telephony.TelephonyManager
-import com.kitsumed.shizucallrecorder.services.callDetection.phoneState.PhoneStateTemporaryCache
+import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
+import com.kitsumed.shizucallrecorder.services.callDetection.phoneState.PhoneStateSessionManager
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +86,7 @@ class RecordingForegroundService : Service() {
 
     private lateinit var appPreferences: AppPreferences
 
+    private lateinit var recordingPlanResolver: RecordingPlanResolver
     private lateinit var notificationHelper: RecordingNotificationHelper
 
     private lateinit var overlayController: RecordingOverlayController
@@ -96,13 +97,16 @@ class RecordingForegroundService : Service() {
     /** Scope for service lifecycle operations (binding, etc.) */
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** Job that waits for Shizuku to return after an unexpected binder disconnect. */
+    /** Job that retries the Shizuku connection after an unexpected binder death. */
     private var recoveryJob: Job? = null
 
-    // ── Recording session state ────────────────────────────────────────────────────────
-
+    /** Keeps the process alive while a recording session is active. */
     private var wakeLock: PowerManager.WakeLock? = null
+
+    /** Keeps the display awake only when explicitly enabled by the user. */
     private var screenWakeLock: PowerManager.WakeLock? = null
+
+    // ── Recording session state ────────────────────────────────────────────────────────
 
     /* The current state of the service. */
     private val _serviceState = MutableStateFlow<RecordingServiceState>(RecordingServiceState.Standby(null))
@@ -120,6 +124,7 @@ class RecordingForegroundService : Service() {
         overlayController = RecordingOverlayController(this)
 
         appPreferences = AppPreferences(this)
+        recordingPlanResolver = RecordingPlanResolver(this)
 
         // Launch a collector to do actions on the service state changes
         serviceScope.launch(Dispatchers.Main.immediate) { // Use immediate to ensure we get the initial (oldState) value on launch
@@ -128,11 +133,7 @@ class RecordingForegroundService : Service() {
                 if (oldState != newState) {
                     updateNotification()
                     notificationHelper.handleStateChangeToasts(oldState, newState)
-                    if (newState.isRecovering) {
-                        overlayController.hideOverlay()
-                    } else {
-                        overlayController.showOverlay(newState)
-                    }
+                    if (newState.isRecovering) overlayController.hideOverlay() else overlayController.showOverlay(newState)
                     oldState = newState
                 }
             }
@@ -143,7 +144,7 @@ class RecordingForegroundService : Service() {
             when (val state = _serviceState.value) {
                 is RecordingServiceState.Active -> {
                     PhoneStateSessionManager.getInstance(this).resetStartIntentSentFlag()
-                    prepareActiveSessionForRecovery()
+                    prepareActiveSessionForRecovery(state.metadata)
                     startAutomaticRecovery(state.metadata)
                 }
                 is RecordingServiceState.Starting -> {
@@ -204,7 +205,7 @@ class RecordingForegroundService : Service() {
                 if (currentMeta == null) {
                     AppLogger.e( "Start request received without metadata. Cannot start recording session.")
                     notificationHelper.showErrorNotification(getString(R.string.recording_unexpected_error))
-                    stopRecordingSessionAndService(false)
+                    stopRecordingSessionAndService()
                     return START_NOT_STICKY // We won't reach this anyway.
                 }
 
@@ -223,14 +224,14 @@ class RecordingForegroundService : Service() {
                     } catch (e: SecurityException) { // Shizuku permission not granted
                         AppLogger.e( "Shizuku permission was denied / not granted", e)
                         notificationHelper.showErrorNotification(getString(R.string.recording_shizuku_permission_denied))
-                        stopRecordingSessionAndService(false)
+                        stopRecordingSessionAndService()
                     } catch (e: Exception) { // Shizuku not running or other binding connection errors
                         // Don't catch coroutine cancellations, they are used for cleanup. This creates a false error notification when everything's fine.
                         if (e is CancellationException) throw e
 
                         AppLogger.e( "Failed to perform ShellService binding with Shizuku. Ensure it is running, else look at error related to failed binding.", e)
                         notificationHelper.showErrorNotification(getString(R.string.recording_shizuku_not_started) + "\nLocalized: " + e.localizedMessage)
-                        stopRecordingSessionAndService(false)
+                        stopRecordingSessionAndService()
                     } finally {
                         _serviceState.update { currentState ->
                             // If we failed to start the recording session, we should return to standby state with the current metadata.
@@ -259,23 +260,27 @@ class RecordingForegroundService : Service() {
             ACTION_PAUSE_RECORDING -> {
                 _serviceState.update { currentState ->
                     if (currentState is RecordingServiceState.Active) {
-                        currentState.engine.isPaused = true // Pause the recording engine
+                        currentState.session.pause() // Pause the recording session
                         currentState.copy(isPaused = true) // Update the service state to reflect the paused state
-                    } else currentState
+                    } else {
+                        currentState
+                    }
                 }
             }
 
             ACTION_RESUME_RECORDING -> {
                 _serviceState.update { currentState ->
                     if (currentState is RecordingServiceState.Active) {
-                        currentState.engine.isPaused = false
+                        currentState.session.resume()
                         currentState.copy(isPaused = false)
-                    } else currentState
+                    } else {
+                        currentState
+                    }
                 }
             }
 
-            ACTION_STOP_RECORDING -> stopRecordingSessionAndService(false)
-            ACTION_DISCARD_RECORDING -> stopRecordingSessionAndService(true)
+            ACTION_STOP_RECORDING -> stopRecordingSessionAndService()
+            ACTION_DISCARD_RECORDING -> stopRecordingSessionAndService(discard = true)
             ACTION_NOTIFICATION_DISMISSED -> {
                 AppLogger.d( "Ongoing foreground service notification dismissed by user (Android 14+), reposting.")
                 updateNotification()
@@ -295,87 +300,9 @@ class RecordingForegroundService : Service() {
             if (authKey.isNotBlank()) {
                 ShizukuConnectionManager.startServer(this, authKey)
             } else {
-                if (!ShizukuConnectionManager.isAvailable()) {
-                    notificationHelper.showErrorNotification(getString(R.string.recording_shizuku_auth_key_missing))
-                    notificationHelper.showToast(getString(R.string.recording_shizuku_auth_key_missing))
-                    stopRecordingSessionAndService(false)
-                } else {
-                    AppLogger.d("Manage Shizuku is enabled and auth key is missing, but Shizuku is already running. Proceeding without starting server.")
-                }
-            }
-        }
-    }
-
-    /**
-     * Releases the interrupted audio pipeline without publishing a post-call notification.
-     * The call is still active, so the service remains alive in [RecordingServiceState.Recovering].
-     */
-    private fun prepareActiveSessionForRecovery() {
-        releaseWakeLocks()
-
-        val activeSession = (_serviceState.value as? RecordingServiceState.Active)?.engine
-        if (activeSession != null) {
-            AppLogger.w("Releasing interrupted recording session while waiting for Shizuku recovery.")
-            activeSession.release(shellService)
-        }
-        shellService = null
-
-        _serviceState.update { state ->
-            if (state is RecordingServiceState.Active) {
-                RecordingServiceState.Recovering(state.metadata)
-            } else {
-                state
-            }
-        }
-    }
-
-    /**
-     * Keeps the foreground service alive and retries the Shizuku binding until the call ends
-     * or a new recording pipeline starts successfully.
-     */
-    private fun startAutomaticRecovery(metadata: EnrichedCallData) {
-        if (recoveryJob?.isActive == true) return
-
-        recoveryJob = serviceScope.launch {
-            var attempt = 0
-
-            while (isActive && _serviceState.value.isRecovering) {
-                try {
-                    AppLogger.d("Waiting for Shizuku to become available again (attempt ${attempt + 1}).")
-                    val available = ShizukuConnectionManager.waitForServer(
-                        timeoutMillis = 5_000L,
-                        pollIntervalMillis = 250L
-                    )
-
-                    if (!available) {
-                        attempt++
-                        delay((attempt.coerceAtMost(5) * 1_000L))
-                        continue
-                    }
-
-                    val service = shizukuManager.getShellService()
-                    shellService = service
-                    _serviceState.update { state ->
-                        if (state.isRecovering) RecordingServiceState.Starting(metadata) else state
-                    }
-                    startNewRecordingSession(service, metadata)
-
-                    if (_serviceState.value.isRecordingActive) {
-                        notificationHelper.cancelErrorNotification()
-                        AppLogger.i("Recording automatically resumed after Shizuku recovery.")
-                        return@launch
-                    }
-                } catch (e: SecurityException) {
-                    AppLogger.e("Cannot recover recording because Shizuku permission is unavailable.", e)
-                } catch (e: Exception) {
-                    AppLogger.w("Shizuku recovery attempt failed: ${e.message}", e)
-                }
-
-                _serviceState.update { state ->
-                    if (state is RecordingServiceState.Starting) RecordingServiceState.Recovering(metadata) else state
-                }
-                attempt++
-                delay(attempt.coerceAtMost(5) * 1_000L)
+                notificationHelper.showErrorNotification(getString(R.string.recording_shizuku_auth_key_missing))
+                notificationHelper.showToast(getString(R.string.recording_shizuku_auth_key_missing))
+                stopRecordingSessionAndService()
             }
         }
     }
@@ -387,151 +314,201 @@ class RecordingForegroundService : Service() {
         isRunning = false
         serviceScope.cancel()
         overlayController.hideOverlay()
-        stopRecordingSessionAndService(false)
+        stopRecordingSessionAndService()
         shizukuManager.unbind()
         if (appPreferences.isShizukuAutoManageEnabled() && !appPreferences.isShizukuKeepAliveEnabled()) {
             ShizukuConnectionManager.stopServer(this, appPreferences.getShizukuAuthKey())
         }
-
-        // Clear active session cache if the call has ended
-        if (appPreferences.getCallDetectionMode() == com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode.PhoneState) {
-            val telephonyManager = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
-            if (telephonyManager.callState == TelephonyManager.CALL_STATE_IDLE) {
-                PhoneStateTemporaryCache(this).clearActiveSession()
-            }
-        } else {
-            PhoneStateTemporaryCache(this).clearActiveSession()
-        }
-
         super.onDestroy()
     }
 
     // ── Service internal logic ───────────────────────────────────────
 
-    /**
-     * Orchestrates the recording state at the Service level.
-     * Creates a new [AudioRecordingEngine], starts the I/O pipeline, updates the visible notification,
-     * and handles fatal [PipelineInitializationException].
-     */
-    private fun startNewRecordingSession(service: IShellService, metadata: EnrichedCallData) {
-        if (_serviceState.value.isRecordingActive) {
-            AppLogger.w( "startNewRecordingSession() called while already active – ignoring")
-            return
-        }
+    /** Releases the interrupted session while keeping this foreground service alive for recovery. */
+    private fun prepareActiveSessionForRecovery(metadata: EnrichedCallData) {
+        releaseWakeLocks()
+        (_serviceState.value as? RecordingServiceState.Active)?.session?.release()
+        shellService = null
+        _serviceState.update { RecordingServiceState.Recovering(metadata) }
+    }
 
-        // 1. Create a new session (declared here to allow cleanup if startPipeline fails)
-        val activeSession = AudioRecordingEngine()
+    /** Reconnects Shizuku with bounded retries until the call ends or a new session starts. */
+    private fun startAutomaticRecovery(metadata: EnrichedCallData) {
+        if (recoveryJob?.isActive == true) return
 
-        try {
-            // 2. Try to start the pipeline
-            activeSession.startPipeline(this, service, metadata)
-            // 3. Success
-            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ShizuCallRecorder:RecordingWakeLock").apply {
-                acquire(10 * 60 * 1000L) // 10 minutes timeout
-            }
-            if (appPreferences.isKeepScreenOnDuringCallsEnabled()) {
-                runCatching {
-                    @Suppress("DEPRECATION")
-                    screenWakeLock = powerManager.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                        "ShizuCallRecorder:ScreenKeepOnWakeLock"
-                    ).apply {
-                        acquire(10 * 60 * 1000L)
+        recoveryJob = serviceScope.launch {
+            var attempt = 0
+            while (isActive && _serviceState.value.isRecovering) {
+                if (appPreferences.getCallDetectionMode() == CallDetectionMode.PhoneState) {
+                    val telephony = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
+                    if (telephony.callState == TelephonyManager.CALL_STATE_IDLE) {
+                        stopRecordingSessionAndService()
+                        return@launch
                     }
-                    AppLogger.d("Acquired screen wake lock for call recording.")
-                }.onFailure { e ->
-                    AppLogger.w("Failed to acquire screen wake lock", e)
                 }
+
+                try {
+                    val available = ShizukuConnectionManager.waitForServer(
+                        timeoutMillis = 5_000L,
+                        pollIntervalMillis = 250L
+                    )
+                    if (available) {
+                        val service = shizukuManager.getShellService()
+                        shellService = service
+                        _serviceState.update { current ->
+                            if (current.isRecovering) RecordingServiceState.Starting(metadata) else current
+                        }
+                        startNewRecordingSession(service, metadata)
+                        if (_serviceState.value.isRecordingActive) {
+                            notificationHelper.cancelErrorNotification()
+                            AppLogger.i("Recording automatically resumed after Shizuku recovery.")
+                            return@launch
+                        }
+                    }
+                } catch (e: SecurityException) {
+                    AppLogger.e("Cannot recover recording because Shizuku permission is unavailable.", e)
+                } catch (e: Exception) {
+                    AppLogger.w("Shizuku recovery attempt failed: ${e.message}", e)
+                }
+
+                _serviceState.update { current ->
+                    if (current is RecordingServiceState.Starting) RecordingServiceState.Recovering(metadata) else current
+                }
+                attempt++
+                delay(attempt.coerceAtMost(5) * 1_000L)
             }
-            _serviceState.update { RecordingServiceState.Active(activeSession, false, metadata) }
-            AppLogger.i( "Recording pipeline started successfully")
-        } catch (e: PipelineInitializationException) {
-            AppLogger.e( e.message ?: "", e.cause ?: e)
-            notificationHelper.showErrorNotification(e.userFriendlyMessage)
-            // Ensure partial resources are cleaned up
-            activeSession.cancel(this, shellService)
-            _serviceState.update { RecordingServiceState.Standby(metadata) }
-            stopRecordingSessionAndService(false)
         }
     }
 
     /**
-     * Stops the current recording session and stop the foreground recording service.
+     * Starts a new recording session based on the provided parameters.
      *
-     * @param discard If true, cancels the recording and deletes the partial file.
+     * If a session is already active, this method will log a warning and return without starting a new session.
+     *
+     * @param service The [IShellService] instance to use for recording.
+     * @param metadata The [EnrichedCallData] containing call information for the recording session.
+     */
+    private fun startNewRecordingSession(service: IShellService, metadata: EnrichedCallData) {
+        if (_serviceState.value.isRecordingActive) {
+            AppLogger.w("startNewRecordingSession() called while a session is already active – ignoring")
+            return
+        }
+
+        val plan = recordingPlanResolver.resolve(metadata)
+
+        AppLogger.i("Resolved final recording plan: $plan")
+
+        val activeSession = try {
+            RecordingSession(
+                context = this,
+                remoteService = service,
+                initializationMetadata = metadata,
+                plan = plan,
+                // Handle events reported by the remote recording engine
+                listener = object : RecordingSession.SessionListener {
+                    override fun onSessionFailed(failure: RecordingFailure) {
+                        val userFriendlyMessage = getString(failure.descriptionResId)
+                        AppLogger.w("Recording session was notified of a failure with error: $failure. Showing user-friendly message: $userFriendlyMessage")
+                        notificationHelper.showErrorNotification(userFriendlyMessage)
+                        stopRecordingSessionAndService()
+                    }
+                }
+            )
+        } catch (e: RecordingSession.InitializationException) {
+            AppLogger.e(e.message ?: "Empty Message.", "Remote recording engine reported: $e")
+            notificationHelper.showErrorNotification(e.userFriendlyMessage)
+            stopRecordingSessionAndService()
+            return
+        }
+
+        acquireWakeLocks()
+
+        _serviceState.update {
+            RecordingServiceState.Active(
+                session = activeSession,
+                isPaused = false,
+                metadata = metadata
+            )
+        }
+
+        AppLogger.i("The recording session has been started successfully. Service state updated to Active.")
+    }
+
+    /**
+     * Stops the current recording session (if any) and stops the foreground service.
      */
     private fun stopRecordingSessionAndService(discard: Boolean = false) {
         recoveryJob?.cancel()
         recoveryJob = null
         releaseWakeLocks()
+        val activeSession = (_serviceState.value as? RecordingServiceState.Active)?.session
 
-        val activeSession = (_serviceState.value as? RecordingServiceState.Active)?.engine
         if (activeSession == null) {
             _serviceState.update { RecordingServiceState.Standby(null) }
-            AppLogger.d( "No active session, exiting standby/recovery state, removing foreground notification and stopping service.")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf() // Stop the service since the session is over
-            return
-        }
-
-        stopRecordingSessionAndServiceInternal(activeSession, discard)
-    }
-
-    private fun releaseWakeLocks() {
-        if (wakeLock?.isHeld == true) {
-            wakeLock?.release()
-        }
-        wakeLock = null
-
-        if (screenWakeLock?.isHeld == true) {
-            runCatching { screenWakeLock?.release() }
-        }
-        screenWakeLock = null
-    }
-
-    private fun stopRecordingSessionAndServiceInternal(activeSession: AudioRecordingEngine, discard: Boolean) {
-        if (discard) {
-            AppLogger.i("Discarding active recording session...")
-            activeSession.cancel(this, shellService)
-            notificationHelper.showToast(getString(R.string.recording_toast_discarded))
-            _serviceState.update { RecordingServiceState.Standby(null) }
+            AppLogger.d("No active session, exiting standby/recovery state, removing foreground notification and stopping service.")
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
 
-        // Capture metadata before releasing resources, in case we need to query call logs for the final file name if phone number is empty.
-        val originalMetadata = activeSession.initializationMetadata
-        val uriToRename = activeSession.currentRecordingUri
-        AppLogger.i( "Stopping active recording session, remove foreground notification and stopping service...")
-
-        // Release all resources held by the recording session, and stop the remote shell service, finalizing the recording file.
-        activeSession.release(shellService)
+        AppLogger.i("Stopping active recording session, removing foreground notification and stopping service...")
+        if (discard) {
+            activeSession.cancel(this)
+            notificationHelper.showToast(getString(R.string.recording_toast_discarded))
+        } else {
+            activeSession.release()
+        }
 
         // If the user has enabled post-recording file actions, show a notification with options.
-        if (appPreferences.isPostRecordingFileActionsNotificationEnabled()) {
-            val filePathUri = activeSession.currentRecordingUri
-            val metadata = activeSession.initializationMetadata
-            if (filePathUri != null && metadata != null) {
-                val docFile = DocumentFile.fromSingleUri(applicationContext, filePathUri)
-                if (docFile != null && docFile.exists() && docFile.length() > 0) {
-                    AppLogger.d( "Showing post-recording notification for user actions.")
-                    notificationHelper.showPostCallNotification(filePathUri, metadata)
-                } else {
-                    AppLogger.w( "Recording file is missing or empty. Showing failed recording notification.")
-                    notificationHelper.showFailedRecordingNotification(metadata)
+        if (!discard && appPreferences.isPostRecordingFileActionsNotificationEnabled()) {
+            activeSession.currentRecordingUri?.let { filePathUri ->
+                activeSession.initializationMetadata.let { metadata ->
+
+                    // Ensure the file was written and exists
+                    val docFile = DocumentFile.fromSingleUri(applicationContext, filePathUri)
+                    if (docFile != null && docFile.exists() && docFile.length() > 0) {
+                        AppLogger.d("Showing post-recording notification for user actions.")
+
+                        notificationHelper.showPostCallNotification(
+                            filePathUri,
+                            metadata
+                        )
+                    }
                 }
-            } else {
-                AppLogger.w( "No file URI or metadata after recording. Showing failed recording notification.")
-                notificationHelper.showFailedRecordingNotification(activeSession.initializationMetadata)
             }
         }
 
-        _serviceState.update { RecordingServiceState.Standby(null) }
-        AppLogger.i( "The recording session has been stopped and resources have been released. Stopping foreground service. Goodbye >3")
+        _serviceState.update {
+            RecordingServiceState.Standby(null)
+        }
+
+        AppLogger.i("Recording session stopped and resources released. Stopping foreground service.")
+
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf() // Stop the service since the session is over
+    }
+
+    private fun acquireWakeLocks() {
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        wakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "ShizuCallRecorder:RecordingWakeLock"
+        ).apply { acquire() }
+
+        if (appPreferences.isKeepScreenOnDuringCallsEnabled()) {
+            @Suppress("DEPRECATION")
+            screenWakeLock = powerManager.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
+                "ShizuCallRecorder:ScreenKeepOnWakeLock"
+            ).apply { acquire() }
+        }
+    }
+
+    private fun releaseWakeLocks() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wakeLock = null
+        runCatching { if (screenWakeLock?.isHeld == true) screenWakeLock?.release() }
+        screenWakeLock = null
     }
 
     /**

@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -53,6 +54,8 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
     private val _uiState = MutableStateFlow(RecordingsUiState())
     val uiState: StateFlow<RecordingsUiState> = _uiState.asStateFlow()
 
+    private var loadJob: Job? = null
+
     /**
      * Recordings filtered by the current [RecordingsUiState.searchQuery].
      * Returns the full list when the query is blank.
@@ -71,15 +74,24 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
     /**
      * Reads files from the SAF recording folder and populates [uiState].
      * Sorted by [RecordingFile.lastModified] descending (most recent first).
-     * Clears the selection on each reload.
+     * Keeps the search query and selections for files that still exist after a reload.
      */
     fun loadRecordings() {
-        viewModelScope.launch {
+        if (loadJob?.isActive == true) return
+
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
 
             val folderUri = preferences.getRecordingFolderUri()
             if (folderUri == null) {
-                _uiState.update { it.copy(isLoading = false, noFolderConfigured = true) }
+                _uiState.update {
+                    it.copy(
+                        recordings = emptyList(),
+                        isLoading = false,
+                        noFolderConfigured = true,
+                        selectedUris = emptySet()
+                    )
+                }
                 return@launch
             }
 
@@ -88,8 +100,7 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
                     val folder = DocumentFile.fromTreeUri(appContext, folderUri)
                         ?: return@runCatching emptyList<RecordingFile>()
 
-                    folder.listFiles()
-                        .filter { it.isFile && it.name != null }
+                    listAudioFiles(folder)
                         .map { doc ->
                             val fullName = doc.name!!
                             val dotIndex = fullName.lastIndexOf('.')
@@ -118,7 +129,7 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
                             recordings = list,
                             isLoading = false,
                             noFolderConfigured = false,
-                            selectedUris = emptySet()
+                            selectedUris = it.selectedUris.intersect(list.map { file -> file.uri }.toSet())
                         )
                     }
                 },
@@ -233,6 +244,28 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
             "_out_" in lower || lower.endsWith("_out") -> CallDirection.OUTGOING
             else -> null
         }
+    }
+
+    /** Recursively lists audio recordings, including files stored in SAF subfolders. */
+    private fun listAudioFiles(folder: DocumentFile): List<DocumentFile> {
+        return folder.listFiles().flatMap { file ->
+            when {
+                file.isDirectory -> listAudioFiles(file)
+                file.isFile && file.name != null && isAudioFile(file) -> listOf(file)
+                else -> emptyList()
+            }
+        }
+    }
+
+    private fun isAudioFile(file: DocumentFile): Boolean {
+        val mimeType = file.type
+        if (mimeType?.startsWith("audio/") == true) return true
+
+        val extension = file.name
+            ?.substringAfterLast('.', "")
+            ?.lowercase()
+            ?: return false
+        return extension in setOf("aac", "flac", "m4a", "mp3", "ogg", "opus", "wav", "webm")
     }
 
     /**

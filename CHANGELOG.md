@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.0] - 2026-11-02
+### Added
+- Rebased the custom fork on upstream `v2.0.0` while retaining the recordings management screen.
+- Added recursive recording discovery, audio-file filtering, automatic cleanup, and Shizuku session recovery.
+- Preserved pull-to-refresh on the recordings screen with a Material loading indicator and duplicate-load protection.
+- Added the optional keep-screen-on setting for active call recording.
+
+### Changed
+- Reworked recovery and foreground-service behavior to use upstream `RecordingSession` instead of the removed legacy audio engine.
+
 ## [1.4.2] - 2026-09-25
 ### Changed
 - **Upstream Sync**: Synchronized upstream commits and features from `kitsumed/ShizuCallRecorder:main` (release 1.3.3).

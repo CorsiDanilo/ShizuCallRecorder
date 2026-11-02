@@ -8,23 +8,16 @@
 )](https://f-droid.org/packages/com.kitsumed.shizucallrecorder/)
 [![IzzyOnDroid Yearly Downloads](https://img.shields.io/badge/dynamic/json?url=https://dlstats.izzyondroid.org/iod-stats-collector/stats/basic/yearly/rolling.json&query=$.['com.kitsumed.shizucallrecorder']&logo=android&style=for-the-badge&label=Yearly%20downloads%20(IzzyOnDroid)&color=gold)](https://apt.izzysoft.de/packages/com.kitsumed.shizucallrecorder)
 
-The first **non-root FOSS call recorder app for Android 11+**! ShizuCallRecorder empowers ADB through Shizuku to use an [advanced list of permissions given to the shell application](https://android.googlesource.com/platform/frameworks/base/+/android16-release/packages/Shell/AndroidManifest.xml).
-[Latest URL](https://cs.android.com/search?q=com.android.shell%20file:%2Fpackages%2FShell%2FAndroidManifest.xml).
+The first **non-root FOSS call recorder app for Android 11+**! ShizuCallRecorder empowers ADB through Shizuku to use an [advanced list of permissions given to the shell application](https://cs.android.com/search?q=com.android.shell%20file:%2Fpackages%2FShell%2FAndroidManifest.xml).
 
-It can also be seen as an on-device wrapper for [scrcpy-server](https://github.com/genymobile/scrcpy).
-
-**This application is intended to be a very basic call recorder that focuses solely on call recording for phone carriers**.
-
->[!NOTE]
-> I am not 100% opposed to adding support for third-party apps, but this is not the main focus and I want to keep the application simple. See [contributing](./CONTRIBUTING.md) for more information. We would first need to look into [this issue](https://github.com/kitsumed/ShizuCallRecorder/issues/1).
+**This app main focus are Cellular/VoLTE calls, however, we do attempt to support Wifi-Calling and VoIP when possible**. Third-party app support ***is not guaranteed***, they may work provided they use Android Telecom.
 
 ## Features
 
 - Records **both sides of phone calls** (incoming and outgoing)
     - Should work even when using Bluetooth or a remote headset
-- **Dedicated Recordings Screen**: In-app audio player, real-time search, swipe gestures, bulk selection, and pull-to-refresh.
-- **Resume Interrupted Recordings**: Interactive error notification button to resume recording as a separate file if Shizuku disconnects mid-call.
-- **Keep Screen On**: Option to force the screen to stay awake while recording active calls.
+- **Separate uplink and downlink audio** inside a stereo recording
+- **Cellular/VoLTE capture**, with **best-effort support for *VoIP*** (and third-party apps) ***starting* Android 14+**
 - **Security** toggles to **manage Shizuku on/off state**
     - An attempt to reduce the potential attack surface introduced by Shizuku
     - Helps with apps that detect / yells at you when USB Debugging or Shizuku is enabled
@@ -32,7 +25,11 @@ It can also be seen as an on-device wrapper for [scrcpy-server](https://github.c
     - Ignore anonymous calls
     - Ignore specific contacts
     - Ignore all contacts
-- Saves recordings with **Opus** or **AAC** codec.
+- Multiple codecs available: **Opus**, **AAC**, **HE-AAC-v1**, and more!
+- **Recordings management screen** with search, playback, rename, share, delete, swipe actions, and multi-selection.
+- **Pull-to-refresh**: swipe down from the top of the recordings list to reload files with a Material loading indicator.
+- **Automatic Shizuku recovery**: an interrupted call can continue in a new recording segment after the service reconnects.
+- Optional **keep-screen-on during calls** and scheduled cleanup of old recordings.
 - The app runs only on phone event changes, no persistent background process and notifications
 
 ## Requirements
@@ -46,18 +43,18 @@ It can also be seen as an on-device wrapper for [scrcpy-server](https://github.c
     
 | Android Version | Supported | Note                                  |
 |-----------------|-----------|---------------------------------------|
-| 11              |**Limited**|**[Unlocked screen required](https://github.com/Genymobile/scrcpy/blob/3fcc177da5b6b4514d0e8e8d90d7d58d6731eac9/server/src/main/java/com/genymobile/scrcpy/audio/AudioDirectCapture.java#L56-L68)**, else it crash|
-| 12              | Yes       |                                      |
-| 13              | Yes       |                                      |
+| 11              |**Limited**|**[Need Unlocked Screen](https://github.com/Genymobile/scrcpy/blob/3fcc177da5b6b4514d0e8e8d90d7d58d6731eac9/server/src/main/java/com/genymobile/scrcpy/audio/AudioDirectCapture.java#L56-L68)**, ⚠️No VoIP Support|
+| 12              | **Basic** |  ⚠️No VoIP Support  (Pixel may work) |
+| 13              | **Basic** |  ⚠️No VoIP Support  (Pixel may work) |   
 | 14              | Yes       |                                      |
 | 15              | Yes       |                                      |
 | 16              | Yes       |                                      |
-| 17              |**Unknown**| Not yet released, has major ADB changes|
+| 17              | Yes       |                                      |
 
 </details>
 
 > [!IMPORTANT]  
-> This application makes use of hidden internal Android APIs. As such, it is prone to breaking in new Android releases or due to specific OEM modifications to the source code. There are multiple breaking points and dependencies. The two main ones right now are [scrcpy-server](https://github.com/genymobile/scrcpy) and Shizuku.
+> This application makes use of hidden internal Android APIs. As such, it is prone to breaking in new Android releases or due to specific OEM modifications to the source code.
 
 ## Installation
 ⚠️⚠️⬇️**YOU WILL NEED TO DO SOME INITIAL CONFIGURATIONS**.⬇️⚠️⚠️

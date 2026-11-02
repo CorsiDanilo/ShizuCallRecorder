@@ -30,7 +30,7 @@ jobs:
         with:
           validate-wrappers: true
           cache-provider: basic
-          gradle-version: '9.4.1'
+          gradle-version: '9.8.2'
 
       - name: Generate Missing Gradle Wrapper Scripts
         env:
@@ -65,7 +65,7 @@ jobs:
       - name: Prepare and Hash APK Artifacts
         run: |
           VERSION="${{ steps.get-version.outputs.VERSION }}"
-          
+
           # Release APK
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_PATH" ]; then

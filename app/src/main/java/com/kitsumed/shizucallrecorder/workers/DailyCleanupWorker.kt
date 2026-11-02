@@ -43,27 +43,41 @@ class DailyCleanupWorker(
         var deletedCount = 0
         var failedCount = 0
 
-        for (file in folderDoc.listFiles()) {
-            if (file.isFile && file.lastModified() < cutoffTime) {
-                // Only delete audio files to avoid deleting unintended files if the folder is mixed
-                if (file.type?.startsWith("audio/") == true) {
-                    try {
-                        if (file.delete()) {
-                            deletedCount++
-                            AppLogger.d(TAG, "Deleted old recording: ${file.name}")
-                        } else {
-                            failedCount++
-                            AppLogger.w(TAG, "Failed to delete old recording: ${file.name}")
-                        }
-                    } catch (e: Exception) {
-                        failedCount++
-                        AppLogger.e(TAG, "Exception while deleting recording: ${file.name}", e)
-                    }
+        for (file in listAudioFiles(folderDoc)) {
+            val lastModified = file.lastModified()
+            if (lastModified <= 0L || lastModified >= cutoffTime) continue
+
+            try {
+                if (file.delete()) {
+                    deletedCount++
+                    AppLogger.d(TAG, "Deleted old recording: ${file.name}")
+                } else {
+                    failedCount++
+                    AppLogger.w(TAG, "Failed to delete old recording: ${file.name}")
                 }
+            } catch (e: Exception) {
+                failedCount++
+                AppLogger.e(TAG, "Exception while deleting recording: ${file.name}", e)
             }
         }
 
         AppLogger.i(TAG, "Cleanup finished. Deleted: $deletedCount, Failed: $failedCount")
         return Result.success()
+    }
+
+    private fun listAudioFiles(folder: DocumentFile): List<DocumentFile> {
+        return folder.listFiles().flatMap { file ->
+            when {
+                file.isDirectory -> listAudioFiles(file)
+                file.isFile && isAudioFile(file) -> listOf(file)
+                else -> emptyList()
+            }
+        }
+    }
+
+    private fun isAudioFile(file: DocumentFile): Boolean {
+        if (file.type?.startsWith("audio/") == true) return true
+        val extension = file.name?.substringAfterLast('.', "")?.lowercase() ?: return false
+        return extension in setOf("aac", "flac", "m4a", "mp3", "ogg", "opus", "wav", "webm")
     }
 }
