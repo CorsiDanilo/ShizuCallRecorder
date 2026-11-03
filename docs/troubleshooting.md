@@ -1,6 +1,6 @@
 This is the troubleshooting docs. Each titles are separating different section of the application. You can use the burger menu on the right to navigate quickly.
 
-If you can't find a response to your issue here and need help using, or configuring Shizuku and/or ShizuCallRecorder. Please use the correct community support forum. [Shizuku](https://github.com/thedjchi/Shizuku/discussions/categories/q-a) or [ShizuCallRecorder](https://github.com/kitsumed/ShizuCallRecorder/discussions).
+If you can't find a response to your issue here and need help using, or configuring Shizuku and/or ShizuCallRecorder. Please use the correct community support forum. [Shizuku](https://github.com/thedjchi/Shizuku/discussions/categories/q-a) or [ShizuCallRecorder](https://github.com/CorsiDanilo/ShizuCallRecorder/discussions).
 
 # Permissions Granting Issues
 The behavior between Android versions, firmware, and OEMs is all different. Some manufacturers, as of writing, mostly Chinese ones (Xiaomi, Vivo, etc), also have very aggressive monitoring system applications that prevent you (and us) from doing a lot of things, which is bound to cause issues.
@@ -39,6 +39,8 @@ If you are on **Android 14+**, try to enable `Allow capture via the Playback API
 **On Android 13 and lower**, or **if it fail on Android 14+**, you can try disabling **VoIP** or **Wi-Fi Calling**. Please note that ***most third-party applications*** (like WhatsApp or Facebook) ***can only use VoIP*** or similar call type, which will result in silent recordings. For carrier phone calls, you should have an option available in your phone settings.
 
 You can also look for existing discussions or issues on this project to see if other users have already had the same issue with your device. They may have shared a solution!
+
+If Shizuku disconnects during a call, the app automatically reconnects and continues in a new recording segment. The interrupted and resumed portions are stored separately; each completed segment should be playable. If an earlier segment is silent or cannot be opened, make sure you are running the current 2.1.0 rebuild and include an exported debug log when reporting the issue.
 
 ---
 

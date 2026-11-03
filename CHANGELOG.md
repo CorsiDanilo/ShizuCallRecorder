@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.1.0] - 2026-11-02
+## [2.1.0] - 2026-11-03
 ### Added
 - Rebased the custom fork on upstream `v2.0.0` while retaining the recordings management screen.
 - Added recursive recording discovery, audio-file filtering, automatic cleanup, and Shizuku session recovery.
@@ -11,6 +11,12 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - Reworked recovery and foreground-service behavior to use upstream `RecordingSession` instead of the removed legacy audio engine.
+- Moved audio encoding and container finalization into the app process while keeping privileged capture and PCM processing in the Shizuku process.
+- Processed PCM frames are now streamed over Binder so recovered recording segments remain playable after Shizuku reconnects.
+
+### Fixed
+- Fixed silent or unplayable recording segments created before an automatic Shizuku recovery.
+- Ensured the app finalizes the active audio container even when the remote Shizuku binder is already dead.
 
 ## [1.4.2] - 2026-09-25
 ### Changed

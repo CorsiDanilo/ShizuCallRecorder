@@ -1,6 +1,5 @@
 package com.kitsumed.shizucallrecorder;
 
-import android.os.ParcelFileDescriptor;
 import com.kitsumed.shizucallrecorder.ILogCallback;
 import com.kitsumed.shizucallrecorder.IRecordingCallback;
 import com.kitsumed.shizucallrecorder.data.recording.RecordingPlan;
@@ -22,16 +21,13 @@ interface IShellService {
     /**
      * Starts a recording session.
      *
-     * The application provides the already-open output file descriptor,
-     * the shell process owns the capture/processing/encoding/
-     * output pipeline for the lifetime of the recording.
+     * The shell process owns capture and PCM processing. Processed PCM is sent
+     * back through the callback so the app can own encoding and file output.
      *
-     * @param outputFile The writable descriptor for the recording file.
      * @param plan The recording configuration.
      * @param callback The callback interface for recording events.
      */
     void startRecording(
-        in ParcelFileDescriptor outputFile,
         in RecordingPlan plan,
         in IRecordingCallback callback
     ) = 2;

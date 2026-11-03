@@ -49,7 +49,9 @@ You can also take a look at issues with **[unresolved - ran out of ideas](https:
 | Version | Architecture | Major Changes |
 | :------ | :----------- | :------------ |
 | **1.x.x** | **scrcpy-based** | Initial implementation used scrcpy-server binary for audio capture. |
-| **2.x.x** | **Native / scrcpy-inspired** | Rebuilt to use internal Android API directly to have more control over audio capture, mixing and encoding. |
+| **2.x.x** | **Native / scrcpy-inspired** | Uses internal Android APIs for privileged capture and PCM processing, with app-side encoding and container finalization. |
+
+The 2.1.0 audio pipeline keeps `AudioEncoder` and `MediaMuxer` in the app process. Shizuku performs privileged capture and PCM processing, then streams processed frames back to the app so a recording segment can be finalized even when the Shizuku server dies during a call.
 
 
 <details>

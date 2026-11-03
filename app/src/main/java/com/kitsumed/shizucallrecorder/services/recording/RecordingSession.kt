@@ -20,9 +20,11 @@ import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.data.call.EnrichedCallData
 import com.kitsumed.shizucallrecorder.data.recording.RecordingFailure
 import com.kitsumed.shizucallrecorder.data.recording.RecordingPlan
+import com.kitsumed.shizucallrecorder.services.shell.recording.encoding.AudioEncoder
 import com.kitsumed.shizucallrecorder.system.storage.SafHelper
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import com.kitsumed.shizucallrecorder.utils.RecordingFileNameFormatter
+import java.nio.ByteBuffer
 
 /**
  * Application-side owner of a single recording session.
@@ -32,7 +34,7 @@ import com.kitsumed.shizucallrecorder.utils.RecordingFileNameFormatter
  * This class owns:
  *
  * - SAF destination creation
- * - The output ParcelFileDescriptor for the remote recording engine
+ * - The output ParcelFileDescriptor for the app-owned recording encoder
  * - The resolved recording plan and metadata
  * - The communication with the remote recording engine through IShellService
  *
@@ -85,6 +87,11 @@ class RecordingSession(
      */
     private var outputPfd: ParcelFileDescriptor? = null
 
+    /** The encoder and muxer stay in the app process so they survive Shizuku death. */
+    private var audioEncoder: AudioEncoder? = null
+
+    private val encoderLock = Any()
+
     /**
      * The remote shell service, or null if the recording session of this specific instance has been released or canceled.
      */
@@ -94,6 +101,24 @@ class RecordingSession(
      * The callback implementation for receiving recording events from the remote recording engine.
      */
     private val recordingCallback = object : IRecordingCallback.Stub() {
+        override fun onAudioFrame(pcm: ByteArray, presentationTimeUs: Long) {
+            var encodingFailed = false
+            synchronized(encoderLock) {
+                val encoder = audioEncoder ?: return
+                runCatching {
+                    encoder.encode(ByteBuffer.wrap(pcm), presentationTimeUs)
+                }.onFailure {
+                    AppLogger.e("App-side audio encoding failed.", it)
+                    encodingFailed = true
+                }
+            }
+            if (encodingFailed) {
+                context.mainExecutor.execute {
+                    listener.onSessionFailed(RecordingFailure.CAPTURE_READ_FAILED)
+                }
+            }
+        }
+
         override fun onRecordingFailure(error: RecordingFailure) {
             AppLogger.e("Remote recording engine reported failure with error: $error")
             // Release resources and notify listener about failure
@@ -132,7 +157,14 @@ class RecordingSession(
         outputPfd = safResult.descriptor
 
         try {
-            remoteService.startRecording(outputPfd!!, plan, recordingCallback)
+            val outputChannelCount = if (plan.isAudioChannelSplitEnabled) 2 else 1
+            audioEncoder = AudioEncoder(
+                outputFileDescriptor = outputPfd!!.fileDescriptor,
+                codec = plan.codec,
+                channelCount = outputChannelCount,
+                bitrate = plan.bitrate
+            )
+            remoteService.startRecording(plan, recordingCallback)
             AppLogger.i("Recording session initialized the remote recording engine successfully.")
         } catch (e: RemoteException) {
             // Since this is a RemoteException, recording never started, so we can delete the file and cleanup.
@@ -140,6 +172,13 @@ class RecordingSession(
             throw InitializationException(
                 userFriendlyMessage = e.localizedMessage ?: context.getString(R.string.recording_error_cannot_reach_binder),
                 technicalLogMessage = "Failed to communicate with remote recording engine via Binder.",
+                cause = e
+            )
+        } catch (e: Exception) {
+            cancel(context)
+            throw InitializationException(
+                userFriendlyMessage = e.localizedMessage ?: context.getString(R.string.recording_error_cannot_reach_binder),
+                technicalLogMessage = "Failed to initialize the app-side audio encoder or remote recording engine.",
                 cause = e
             )
         }
@@ -165,14 +204,17 @@ class RecordingSession(
      * **This method should be called when the recording session is no longer needed.**
      */
     fun release() {
-        runCatching {
-            shellService?.stopRecording()
-        }
+        RecordingSessionFinalizer(
+            stopRemote = { shellService?.stopRecording() },
+            finishLocal = { synchronized(encoderLock) { audioEncoder?.finish() } },
+            releaseLocal = {
+                synchronized(encoderLock) {
+                    audioEncoder?.release()
+                    audioEncoder = null
+                }
+            }
+        ).release()
 
-        /*
-         * The ShellRecordingEngine closes the FD after finalization.
-         * Closing again here is safe as a fallback.
-         */
         runCatching {
             outputPfd?.close()
         }

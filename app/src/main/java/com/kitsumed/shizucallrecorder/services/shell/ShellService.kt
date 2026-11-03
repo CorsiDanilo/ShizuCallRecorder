@@ -10,7 +10,6 @@ package com.kitsumed.shizucallrecorder.services.shell
 
 import android.content.Context
 import android.os.Binder
-import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
 import com.kitsumed.shizucallrecorder.ILogCallback
 import com.kitsumed.shizucallrecorder.IRecordingCallback
@@ -77,13 +76,11 @@ class ShellService : IShellService.Stub {
     }
 
     override fun startRecording(
-        outputFile: ParcelFileDescriptor,
         plan: RecordingPlan,
         callback: IRecordingCallback
     ) = clearIdentity {
         ensureInitialized()
         recordingEngine.start(
-            outputFile = outputFile,
             plan = plan,
             callback = callback
         )

@@ -9,13 +9,11 @@
 package com.kitsumed.shizucallrecorder.services.shell.recording
 
 import android.media.AudioRecord
-import android.os.ParcelFileDescriptor
 import android.os.Process
 import com.kitsumed.shizucallrecorder.IRecordingCallback
 import com.kitsumed.shizucallrecorder.data.recording.RecordingFailure
 import com.kitsumed.shizucallrecorder.data.recording.RecordingPlan
 import com.kitsumed.shizucallrecorder.services.shell.recording.capture.IAudioCapture
-import com.kitsumed.shizucallrecorder.services.shell.recording.encoding.AudioEncoder
 import com.kitsumed.shizucallrecorder.services.shell.recording.processing.PcmProcessor
 import com.kitsumed.shizucallrecorder.services.shell.recording.processing.RecordingClock
 import com.kitsumed.shizucallrecorder.utils.AppLogger
@@ -50,7 +48,6 @@ class ShellRecordingEngine {
     private val recordingActive = AtomicBoolean(false)
     private val recordingPaused = AtomicBoolean(false)
 
-    private var outputFile: ParcelFileDescriptor? = null
     private var currentPlan: RecordingPlan? = null
 
     private var primaryCapture: IAudioCapture<*>? = null
@@ -68,8 +65,6 @@ class ShellRecordingEngine {
             stop()
         }
     }, "ShellRecordingEngine-ShutdownHook")
-
-    private var encoder: AudioEncoder? = null
 
     private var recordingCallback: IRecordingCallback? = null
 
@@ -93,7 +88,7 @@ class ShellRecordingEngine {
         var secondaryRead: Int = 0
     }
 
-    fun start(outputFile: ParcelFileDescriptor, plan: RecordingPlan, callback: IRecordingCallback) {
+    fun start(plan: RecordingPlan, callback: IRecordingCallback) {
         synchronized(this) {
             if (!recordingActive.compareAndSet(false, true)) {
                 throw IllegalStateException("A recording session is already active.")
@@ -101,7 +96,6 @@ class ShellRecordingEngine {
 
             try {
                 this.recordingCallback = callback
-                this.outputFile = outputFile
                 this.currentPlan = plan
                 this.recordingPaused.set(false)
 
@@ -125,16 +119,6 @@ class ShellRecordingEngine {
                 primaryCapture = plan.primary.createCapture()
                 // Secondary capture is optional, so we only create it if the plan specifies a secondary source.
                 secondaryCapture = plan.secondary?.createCapture()
-
-                // Mono (1) or stereo (2) output channels.
-                val outputChannelCount = if (plan.isAudioChannelSplitEnabled) 2 else 1
-                encoder = AudioEncoder(
-                    outputFileDescriptor = outputFile.fileDescriptor,
-                    codec = plan.codec,
-                    channelCount = outputChannelCount,
-                    bitrate = plan.bitrate
-                )
-
 
                 // We start both captures before starting to process the audio.
                 // For dual-source (secondary), this help avoid mis-aligned audio streams.
@@ -294,15 +278,14 @@ class ShellRecordingEngine {
                 // The processor has already written the processed PCM data into the output buffer, so we just need to flip it to prepare for reading.
                 outputBuffer.flip()
 
-                encoder?.encode(
-                    pcm = outputBuffer,
-                    presentationTimeUs = presentationTimeUs
-                )
+                val pcm = ByteArray(outputBuffer.remaining())
+                outputBuffer.get(pcm)
+                recordingCallback?.onAudioFrame(pcm, presentationTimeUs)
 
                 clock.advance(frameCount.toLong())
 
                 if (blocksRead % AudioConfig.LOG_INTERVAL_BLOCKS == 0L) {
-                    AppLogger.d("Audio encoding running. blocks=$blocksRead, ptsUs=$presentationTimeUs")
+                    AppLogger.d("Audio processing running. blocks=$blocksRead, ptsUs=$presentationTimeUs")
                 }
 
                 // Return buffer to pool
@@ -350,7 +333,7 @@ class ShellRecordingEngine {
     fun stop() {
         synchronized(this) {
             val isActive = recordingActive.compareAndSet(true, false)
-            val hasResources = primaryCapture != null || secondaryCapture != null || encoder != null || outputFile != null
+            val hasResources = primaryCapture != null || secondaryCapture != null || captureThread != null || encoderThread != null || currentPlan != null
 
             if (!isActive && !hasResources) {
                 AppLogger.d("stop() called without an active session and without resources.")
@@ -399,34 +382,7 @@ class ShellRecordingEngine {
             }
             encoderThread = null
 
-            /*
-             * At this point no more new PCM is being submitted to MediaCodec.
-             * Now flush/finalize the encoder and close the output file descriptor.
-             */
-            runCatching {
-                // Write the end-of-stream signal to the encoder and wait for it to finish.
-                encoder?.finish()
-            }.onFailure {
-                AppLogger.e("Failed to finalize audio encoder.", it)
-            }
-
-            runCatching {
-                encoder?.release()
-            }.onFailure {
-                AppLogger.w("Failed to release audio encoder.", it)
-            }
-
-            encoder = null
             currentPlan = null
-
-            // We close the output file descriptor last, after the encoder has been finalized and released.
-            runCatching {
-                outputFile?.close()
-            }.onFailure {
-                AppLogger.w("Failed to close recording output descriptor.", it)
-            }
-
-            outputFile = null
             recordingCallback = null
             recordingPaused.set(false)
             detachShutdownHook()

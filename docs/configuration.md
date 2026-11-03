@@ -75,6 +75,8 @@ When this option is enabled, the application will behave as follows:
 - If you press the start recording button, or if an auto-recording rule is triggered, **Shizuku will start automatically**.  
 - When you end the call, **Shizuku will automatically stop**.
 
+If Shizuku is temporarily disconnected during an active call, ShizuCallRecorder automatically reconnects and continues in a new recording segment. The app finalizes the interrupted segment locally, so completed segments remain playable.
+
 > If you plan on using this method, note that its reliability could be improved even further! You can support the issue at [GitHub](https://github.com/thedjchi/Shizuku/issues/158). Please do not harass the maintainer, show your support by reacting with an emoji or explaining why this would be useful to you (in this case, for this application).
 
 >[!WARNING]
