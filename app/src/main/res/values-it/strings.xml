@@ -79,6 +79,7 @@
     <string name="contact_unselect_all">Deseleziona tutto</string>
     <string name="recording_standby_notification_title">Chiamata in corso</string>
     <string name="recording_notification_waiting_shizuku">In attesa dell\'avviamento del Server Shizuku...</string>
+    <string name="recording_notification_reconnecting_shizuku">Shizuku disconnesso. In attesa di riprendere la registrazione...</string>
     <string name="recording_notification_press_to_pause">Premi per mettere in pausa la registrazione</string>
     <string name="recording_notification_press_to_resume">Premi per riprendere la registrazione</string>
     <string name="recording_started">Registrazione iniziata.</string>

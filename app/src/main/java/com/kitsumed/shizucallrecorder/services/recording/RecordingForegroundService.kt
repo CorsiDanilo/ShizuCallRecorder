@@ -26,6 +26,7 @@ import com.kitsumed.shizucallrecorder.data.recording.RecordingFailure
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
 import com.kitsumed.shizucallrecorder.services.callDetection.phoneState.PhoneStateSessionManager
+import com.kitsumed.shizucallrecorder.system.openShizukuManager
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +73,7 @@ class RecordingForegroundService : Service() {
          * Intent action sent by the standby notification's "Record" button.
          */
         const val ACTION_MANUAL_START = "com.kitsumed.shizucallrecorder.MANUAL_START_RECORDING"
+        const val ACTION_OPEN_SHIZUKU = "com.kitsumed.shizucallrecorder.OPEN_SHIZUKU"
 
         /** Intent action sent to this service when the user dismisses the notification (Android 14+). */
         const val ACTION_NOTIFICATION_DISMISSED = "com.kitsumed.shizucallrecorder.SERVICE_NOTIFICATION_DISMISSED"
@@ -281,6 +283,10 @@ class RecordingForegroundService : Service() {
 
             ACTION_STOP_RECORDING -> stopRecordingSessionAndService()
             ACTION_DISCARD_RECORDING -> stopRecordingSessionAndService(discard = true)
+            ACTION_OPEN_SHIZUKU -> {
+                tryStartShizukuServer()
+                openShizukuManager()
+            }
             ACTION_NOTIFICATION_DISMISSED -> {
                 AppLogger.d( "Ongoing foreground service notification dismissed by user (Android 14+), reposting.")
                 updateNotification()
@@ -339,6 +345,8 @@ class RecordingForegroundService : Service() {
         recoveryJob = serviceScope.launch {
             var attempt = 0
             while (isActive && _serviceState.value.isRecovering) {
+                tryStartShizukuServer()
+
                 if (appPreferences.getCallDetectionMode() == CallDetectionMode.PhoneState) {
                     val telephony = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
                     if (telephony.callState == TelephonyManager.CALL_STATE_IDLE) {

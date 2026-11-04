@@ -68,12 +68,17 @@ fun Context.openAppSettings() {
  * If Shizuku is not installed, opens the Shizuku website so the user can download it.
  */
 fun Context.openShizukuManager() {
+    launchSmartIntent(getOpenShizukuIntent())
+}
+
+/**
+ * Returns an Intent to open the Shizuku app, or view its website if not installed.
+ */
+fun Context.getOpenShizukuIntent(): Intent {
     val packageName = ShizukuConnectionManager.getPackageName(this) ?: ""
     val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-    if (launchIntent != null) {
-        launchSmartIntent(launchIntent)
-    } else {
-        launchSmartIntent(Intent(Intent.ACTION_VIEW).apply { data = AppUrls.SHIZUKU_WEBSITE.toUri() })
+    return (launchIntent ?: Intent(Intent.ACTION_VIEW, AppUrls.SHIZUKU_WEBSITE.toUri())).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }
 

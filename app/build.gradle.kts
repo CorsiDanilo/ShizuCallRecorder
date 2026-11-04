@@ -66,8 +66,8 @@ android {
         targetSdk = 37
         // Keep theses two values hard-coded here and update them per version. (To keep F-Droid compatibility since their parser is very basic)
         // Reissued 2.1.0 build with the Shizuku recovery audio-finalization fix.
-        versionCode = 22
-        versionName = "2.1.0"
+        versionCode = 23
+        versionName = "2.1.1"
         manifestPlaceholders["appName"] = "@string/app_name"
     }
     signingConfigs {

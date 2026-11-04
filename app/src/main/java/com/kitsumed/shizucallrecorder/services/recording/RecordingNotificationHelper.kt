@@ -29,6 +29,7 @@ import androidx.core.app.NotificationCompat
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.data.call.EnrichedCallData
+import com.kitsumed.shizucallrecorder.system.getOpenShizukuIntent
 import com.kitsumed.shizucallrecorder.utils.RecordingFileNameFormatter
 import com.kitsumed.shizucallrecorder.ui.theme.Green40
 
@@ -47,6 +48,7 @@ class RecordingNotificationHelper(private val context: Context) {
         private const val REQUEST_CODE_OPEN_RECORDING = 1001
         private const val REQUEST_CODE_SHARE_RECORDING = 1002
         private const val REQUEST_CODE_DELETE_RECORDING = 1003
+        private const val REQUEST_CODE_OPEN_SHIZUKU = 1004
 
         /**
          * Generates a stable, unique notification ID for a post-call notification.
@@ -120,6 +122,7 @@ class RecordingNotificationHelper(private val context: Context) {
         val actionIcon: Int?
         val actionText: String?
         val actionIntentAction: String?
+        var customActionPendingIntent: PendingIntent? = null
 
         var discardActionIcon: Int? = null
         var discardActionText: String? = null
@@ -132,16 +135,34 @@ class RecordingNotificationHelper(private val context: Context) {
             is RecordingServiceState.Starting -> {
                 titleRes = R.string.recording_standby_notification_title
                 contentRes = R.string.recording_notification_waiting_shizuku
-                actionIcon = null
-                actionText = null
+                actionIcon = R.drawable.ic_mic
+                actionText = context.getString(R.string.permission_shizuku_open)
                 actionIntentAction = null
+                customActionPendingIntent = PendingIntent.getActivity(
+                    context,
+                    REQUEST_CODE_OPEN_SHIZUKU,
+                    context.getOpenShizukuIntent(),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                discardActionIcon = R.drawable.ic_stop
+                discardActionText = context.getString(R.string.general_discard)
+                discardActionIntentAction = RecordingForegroundService.ACTION_DISCARD_RECORDING
             }
             is RecordingServiceState.Recovering -> {
                 titleRes = R.string.recording_standby_notification_title
                 contentRes = R.string.recording_notification_reconnecting_shizuku
-                actionIcon = null
-                actionText = null
+                actionIcon = R.drawable.ic_mic
+                actionText = context.getString(R.string.permission_shizuku_open)
                 actionIntentAction = null
+                customActionPendingIntent = PendingIntent.getActivity(
+                    context,
+                    REQUEST_CODE_OPEN_SHIZUKU,
+                    context.getOpenShizukuIntent(),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                discardActionIcon = R.drawable.ic_stop
+                discardActionText = context.getString(R.string.general_discard)
+                discardActionIntentAction = RecordingForegroundService.ACTION_DISCARD_RECORDING
             }
             is RecordingServiceState.Active -> {
                 if (state.isPaused) {
@@ -196,15 +217,19 @@ class RecordingNotificationHelper(private val context: Context) {
             .setSilent(state.isStarting || state.isRecovering || state.isRecordingActive) // Don't do a screen-incursion if we are already recording.
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
-        if (actionText != null && actionIntentAction != null && actionIcon != null) {
-            val actionPendingIntent = PendingIntent.getService(
-                context, 1,
-                Intent(context, RecordingForegroundService::class.java).apply {
-                    action = actionIntentAction
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(actionIcon, actionText, actionPendingIntent)
+        if (actionText != null && actionIcon != null) {
+            val actionPendingIntent = customActionPendingIntent ?: actionIntentAction?.let { intentAction ->
+                PendingIntent.getService(
+                    context, 1,
+                    Intent(context, RecordingForegroundService::class.java).apply {
+                        action = intentAction
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+            if (actionPendingIntent != null) {
+                builder.addAction(actionIcon, actionText, actionPendingIntent)
+            }
         }
 
         if (discardActionText != null && discardActionIntentAction != null && discardActionIcon != null) {

@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.1] - 2026-11-04
+### Added
+- Added quick "Open Shizuku" and "Discard" action buttons directly in the foreground notification while waiting for Shizuku to start or reconnect.
+- Added missing Italian translation for the Shizuku reconnection notification.
+
+### Fixed
+- Automatically send the Shizuku start broadcast during automatic recovery attempts when "Manage Shizuku" is enabled.
+
 ## [2.1.0] - 2026-11-03
 ### Added
 - Rebased the custom fork on upstream `v2.0.0` while retaining the recordings management screen.
