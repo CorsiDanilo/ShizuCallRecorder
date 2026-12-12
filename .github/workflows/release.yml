@@ -54,13 +54,13 @@ jobs:
           # Decode the keystore from base64 secret, ignoring any garbage/newlines
           echo "$ENCODED_KEYSTORE" | base64 --decode --ignore-garbage > app/release-keystore.jks
 
-      - name: Build Release and Debug APKs
+      - name: Build Release APK
         env:
           KEYSTORE_FILE: release-keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease assembleDebug --stacktrace
+        run: ./gradlew assembleRelease --stacktrace
 
       - name: Prepare and Hash APK Artifacts
         run: |
@@ -75,15 +75,6 @@ jobs:
           cp "$APK_PATH" "ShizuCallRecorder-${VERSION}-Release.apk"
           sha256sum "ShizuCallRecorder-${VERSION}-Release.apk" > "ShizuCallRecorder-${VERSION}-Release.apk.sha256"
 
-          # Debug APK
-          DEBUG_APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$DEBUG_APK_PATH" ]; then
-            echo "Error: Debug APK not found at $DEBUG_APK_PATH"
-            exit 1
-          fi
-          cp "$DEBUG_APK_PATH" "ShizuCallRecorder-${VERSION}-Debug.apk"
-          sha256sum "ShizuCallRecorder-${VERSION}-Debug.apk" > "ShizuCallRecorder-${VERSION}-Debug.apk.sha256"
-
       - name: Clean up Signing Files
         if: always()
         run: rm -f app/release-keystore.jks
@@ -95,8 +86,6 @@ jobs:
           files: |
             ShizuCallRecorder-${{ steps.get-version.outputs.VERSION }}-Release.apk
             ShizuCallRecorder-${{ steps.get-version.outputs.VERSION }}-Release.apk.sha256
-            ShizuCallRecorder-${{ steps.get-version.outputs.VERSION }}-Debug.apk
-            ShizuCallRecorder-${{ steps.get-version.outputs.VERSION }}-Debug.apk.sha256
           generate_release_notes: true
           body_path: CHANGELOG.md
         env:
